@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Amor de verdad</title>
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --vino:#1f0510; --vino2:#3b0a1a;
+    --rojo:#e63956; --rosa:#ff8fab; --beige:#f3d5a7; --crema:#ffe8d6;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;overflow:hidden;font-family:'Baloo 2',system-ui,sans-serif;
+    background:radial-gradient(ellipse at 50% 25%, var(--vino2), var(--vino) 72%)}
+  canvas{display:block;touch-action:manipulation}
+  #hud{position:fixed;top:14px;left:0;right:0;text-align:center;color:var(--crema);
+    font-weight:700;font-size:20px;letter-spacing:.5px;pointer-events:none;text-shadow:0 2px 8px rgba(0,0,0,.5)}
+  #hint{position:fixed;bottom:16px;left:0;right:0;text-align:center;color:var(--rosa);
+    font-weight:500;font-size:15px;opacity:.85;pointer-events:none}
+  #win{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;
+    justify-content:center;text-align:center;background:rgba(31,5,16,.55);backdrop-filter:blur(2px)}
+  #win.show{display:flex}
+  #win h1{color:var(--rosa);font-weight:800;font-size:clamp(34px,9vw,92px);line-height:1.05;
+    text-shadow:0 0 30px rgba(255,143,171,.55);animation:pop .6s cubic-bezier(.2,1.6,.4,1) both}
+  #win p{color:var(--crema);font-size:clamp(17px,3.5vw,26px);font-weight:500;margin-top:16px;
+    animation:fadeup .8s .4s both}
+  #win button{margin-top:30px;border:0;cursor:pointer;font:inherit;font-weight:700;font-size:17px;
+    color:var(--vino);background:var(--beige);padding:12px 28px;border-radius:999px;
+    box-shadow:0 6px 0 rgba(0,0,0,.25);animation:fadeup .8s .65s both}
+  #win button:active{transform:translateY(3px);box-shadow:0 3px 0 rgba(0,0,0,.25)}
+  @keyframes pop{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+  @keyframes fadeup{from{transform:translateY(14px);opacity:0}to{transform:translateY(0);opacity:1}}
+  @media (prefers-reduced-motion: reduce){#win h1,#win p,#win button{animation:none}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">Curitas: <span id="score">0</span>/5</div>
+<div id="hint">Toc&aacute; la pantalla o apret&aacute; ESPACIO para disparar una curita</div>
+<div id="win">
+  <h1>AMOR DE VERDAD</h1>
+  <p>Te amo mi amorcito. Sergio.</p>
+  <button id="again">Curarlo de nuevo</button>
+</div>
+<script>
+(function(){
+  var cv=document.getElementById('c'),g=cv.getContext('2d');
+  var scoreEl=document.getElementById('score'),winEl=document.getElementById('win');
+  var W,H,CX,CY,R;
+  function resize(){
+    W=cv.width=window.innerWidth; H=cv.height=window.innerHeight;
+    CX=W/2; CY=H*0.34; R=Math.min(W,H)*0.24;
+  }
+  window.addEventListener('resize',resize); resize();
+
+  var TAU=Math.PI*2, NSLOTS=5, TOL=0.32, BASE=TAU*306/360;
+  function norm(a){ a=a%TAU; if(a<0)a+=TAU; return a; }
+  function angDist(a,b){ var d=Math.abs(norm(a)-norm(b)); return Math.min(d,TAU-d); }
+
+  // contorno del corazon (parametrico clasico), normalizado y centrado.
+  // HR[grado] = radio del borde en ese angulo local; PTS = poligono para dibujar.
+  var HR=new Array(360), PTS=[];
+  (function(){
+    var raw=[],minx=1e9,maxx=-1e9,miny=1e9,maxy=-1e9,i,t,x,y;
+    for(i=0;i<2400;i++){
+      t=i/2400*TAU;
+      x=16*Math.pow(Math.sin(t),3);
+      y=13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t);
+      raw.push([x,-y]); // canvas: y hacia abajo
+    }
+    for(i=0;i<raw.length;i++){
+      if(raw[i][0]<minx)minx=raw[i][0]; if(raw[i][0]>maxx)maxx=raw[i][0];
+      if(raw[i][1]<miny)miny=raw[i][1]; if(raw[i][1]>maxy)maxy=raw[i][1];
+    }
+    var ox=(minx+maxx)/2, oy=(miny+maxy)/2, sc=2/Math.max(maxx-minx,maxy-miny);
+    for(i=0;i<raw.length;i++){
+      var px=(raw[i][0]-ox)*sc, py=(raw[i][1]-oy)*sc;
+      if(i%8===0) PTS.push([px,py]);
+      var d=Math.floor(norm(Math.atan2(py,px))/TAU*360);
+      var r=Math.sqrt(px*px+py*py);
+      if(HR[d]===undefined||r>HR[d]) HR[d]=r;
+    }
+    for(i=0;i<360;i++){ // rellenar huecos con el vecino mas cercano
+      if(HR[i]===undefined){
+        for(var k=1;k<360;k++){
+          var a1=HR[(i+k)%360],a2=HR[(i-k+360)%360];
+          if(a1!==undefined){HR[i]=a1;break;}
+          if(a2!==undefined){HR[i]=a2;break;}
+        }
+      }
+    }
+  })();
+  function rAt(a){ return R*HR[Math.floor(norm(a)/TAU*360)%360]; }
+
+  var state,slots,rotation,speed,shot,misses,hearts,floats,shake,placed,healT;
+  function reset(){
+    state='play'; rotation=0; speed=0.9; placed=0; healT=0; shake=0;
+    shot=null; misses=[]; hearts=[]; floats=[];
+    slots=[];
+    for(var i=0;i<NSLOTS;i++){
+      var a=norm(BASE+i*TAU/NSLOTS), zig=[];
+      for(var z=0;z<5;z++) zig.push((z%2?1:-1)*(3+Math.random()*3));
+      slots.push({a:a, filled:false, zig:zig});
+    }
+    scoreEl.textContent='0';
+    winEl.classList.remove('show');
+  }
+  reset();
+
+  function shoot(){
+    if(state!=='play'||shot) return;
+    shot={x:CX, y:H-70, v:Math.max(900,H*1.3)};
+  }
+  window.addEventListener('keydown',function(e){
+    if(e.code==='Space'){ e.preventDefault(); shoot(); }
+  });
+  cv.addEventListener('pointerdown',shoot);
+  document.getElementById('again').addEventListener('click',function(e){
+    e.stopPropagation(); reset();
+  });
+
+  function addFloat(txt,col){ floats.push({txt:txt,col:col,y:CY+R+70,a:1}); }
+
+  function heal(){
+    state='heal'; healT=0;
+    var cols=['#e63956','#ff8fab','#ffc2d1','#ff5d8f'];
+    for(var i=0;i<90;i++){
+      hearts.push({x:CX+(Math.random()-0.5)*R*2, y:CY+(Math.random()-0.5)*R*1.5,
+        vy:-(60+Math.random()*160), vx:(Math.random()-0.5)*60,
+        s:12+Math.random()*22, c:cols[i%cols.length], a:1, d:Math.random()*2});
+    }
+  }
+
+  function update(dt){
+    if(state==='play'){
+      rotation=norm(rotation+speed*dt);
+      if(shot){
+        shot.y-=shot.v*dt;
+        var localBottom=norm(Math.PI/2-rotation);
+        if(shot.y-9<=CY+rAt(localBottom)){
+          var best=0,bd=99;
+          for(var i=0;i<NSLOTS;i++){
+            var d=angDist(localBottom,slots[i].a);
+            if(d<bd){bd=d;best=i;}
+          }
+          if(bd<=TOL && !slots[best].filled){
+            slots[best].filled=true; placed++;
+            scoreEl.textContent=placed;
+            speed+=0.35*(speed>0?1:-1);
+            if(placed===2||placed===4) speed=-speed;
+            addFloat('¡Curada!','#ff8fab');
+            if(placed>=NSLOTS) heal();
+          }else{
+            shake=0.25;
+            addFloat(bd<=TOL?'¡Ahí ya hay una curita!':'Uy, casi...','#e63956');
+            misses.push({x:shot.x,y:shot.y,vx:(Math.random()<0.5?-1:1)*(150+Math.random()*200),
+              vy:-150,rot:0,vr:(Math.random()-0.5)*14,a:1});
+          }
+          shot=null;
+        }
+      }
+    } else if(state==='heal'){
+      healT+=dt;
+      if(healT>1.2 && !winEl.classList.contains('show')) winEl.classList.add('show');
+    }
+    for(var i=misses.length-1;i>=0;i--){
+      var m=misses[i]; m.vy+=1400*dt; m.x+=m.vx*dt; m.y+=m.vy*dt;
+      m.rot+=m.vr*dt; m.a-=0.8*dt;
+      if(m.a<=0||m.y>H+80) misses.splice(i,1);
+    }
+    for(var i=hearts.length-1;i>=0;i--){
+      var p=hearts[i]; p.x+=p.vx*dt; p.y+=p.vy*dt; p.d+=dt; p.a-=0.3*dt;
+      if(p.a<=0) hearts.splice(i,1);
+    }
+    for(var i=floats.length-1;i>=0;i--){
+      floats[i].y-=40*dt; floats[i].a-=1.1*dt;
+      if(floats[i].a<=0) floats.splice(i,1);
+    }
+    if(shake>0) shake-=dt;
+  }
+
+  function rr(g,x,y,w,h,r){
+    g.beginPath();
+    g.moveTo(x+r,y);
+    g.arcTo(x+w,y,x+w,y+h,r);
+    g.arcTo(x+w,y+h,x,y+h,r);
+    g.arcTo(x,y+h,x,y,r);
+    g.arcTo(x,y,x+w,y,r);
+    g.closePath();
+  }
+
+  function drawCurita(g,scale){
+    var w=46*scale,h=16*scale;
+    g.fillStyle='#f3d5a7';
+    rr(g,-w/2,-h/2,w,h,h/2); g.fill();
+    g.strokeStyle='rgba(0,0,0,0.12)'; g.lineWidth=1; g.stroke();
+    g.fillStyle='#fff7ec';
+    rr(g,-w*0.17,-h/2+2*scale,w*0.34,h-4*scale,3*scale); g.fill();
+    g.fillStyle='rgba(0,0,0,0.10)';
+    for(var s=-1;s<=1;s+=2){
+      g.beginPath(); g.arc(s*w*0.32,-h*0.18,1.1*scale,0,TAU); g.fill();
+      g.beginPath(); g.arc(s*w*0.32, h*0.18,1.1*scale,0,TAU); g.fill();
+    }
+  }
+
+  function drawHeart(){
+    var pulse=state==='heal'?1+0.06*Math.sin(healT*9):1;
+    var sx=shake>0?(Math.random()-0.5)*10:0, sy=shake>0?(Math.random()-0.5)*10:0;
+    g.save();
+    g.translate(CX+sx,CY+sy);
+    g.scale(pulse,pulse);
+
+    // resplandor (crece al curarse)
+    var glow=state==='heal'?0.10+Math.min(0.25,healT*0.2):0.08;
+    g.fillStyle='rgba(255,143,171,'+glow+')';
+    g.beginPath(); g.arc(0,0,R*1.5,0,TAU); g.fill();
+
+    g.rotate(rotation);
+
+    // cuerpo del corazon
+    var grad=g.createRadialGradient(-R*0.25,-R*0.25,R*0.1,0,0,R*1.3);
+    grad.addColorStop(0,'#ff5d77');
+    grad.addColorStop(1,'#c2122f');
+    g.fillStyle=grad;
+    g.beginPath();
+    g.moveTo(PTS[0][0]*R,PTS[0][1]*R);
+    for(var i=1;i<PTS.length;i++) g.lineTo(PTS[i][0]*R,PTS[i][1]*R);
+    g.closePath(); g.fill();
+    g.strokeStyle='#8e0c22'; g.lineWidth=3; g.stroke();
+
+    // brillo
+    g.fillStyle='rgba(255,255,255,0.25)';
+    g.beginPath(); g.ellipse(-R*0.32,-R*0.30,R*0.16,R*0.09,-0.6,0,TAU); g.fill();
+
+    // grietas y curitas
+    for(var i=0;i<NSLOTS;i++){
+      var s=slots[i], rad=rAt(s.a)*0.92;
+      g.save();
+      g.rotate(s.a); g.translate(rad,0); g.rotate(Math.PI/2);
+      if(!s.filled){
+        var ca=state==='heal'?Math.max(0,1-healT*2):1;
+        if(ca>0){
+          g.globalAlpha=ca;
+          g.strokeStyle='#5e0617'; g.lineWidth=2.5; g.lineJoin='round';
+          g.beginPath(); g.moveTo(-16,s.zig[0]);
+          for(var z=1;z<5;z++) g.lineTo(-16+z*8,s.zig[z]);
+          g.stroke();
+          g.globalAlpha=1;
+        }
+      }
+      if(s.filled){
+        var fade=state==='heal'?Math.max(0,1-healT*0.8):1;
+        g.globalAlpha=fade;
+        drawCurita(g,1);
+        g.globalAlpha=1;
+      }
+      g.restore();
+    }
+    g.restore();
+  }
+
+  function drawMiniHeart(g,s){
+    g.beginPath();
+    g.moveTo(0,s*0.35);
+    g.bezierCurveTo(-s,-s*0.4,-s*0.5,-s,0,-s*0.35);
+    g.bezierCurveTo(s*0.5,-s,s,-s*0.4,0,s*0.35);
+    g.fill();
+  }
+
+  function draw(){
+    g.clearRect(0,0,W,H);
+    drawHeart();
+
+    if(shot){
+      g.save(); g.translate(shot.x,shot.y);
+      drawCurita(g,1.1);
+      g.restore();
+    }
+    if(state==='play'&&!shot){
+      g.save(); g.translate(CX,H-70); g.globalAlpha=0.95;
+      drawCurita(g,1.1);
+      g.restore();
+    }
+    for(var i=0;i<misses.length;i++){
+      var m=misses[i];
+      g.save(); g.translate(m.x,m.y); g.rotate(m.rot); g.globalAlpha=Math.max(0,m.a);
+      drawCurita(g,1);
+      g.restore();
+    }
+    for(var i=0;i<hearts.length;i++){
+      var p=hearts[i];
+      g.save(); g.translate(p.x+Math.sin(p.d*3)*8,p.y); g.globalAlpha=Math.max(0,p.a);
+      g.fillStyle=p.c; drawMiniHeart(g,p.s/2);
+      g.restore();
+    }
+    g.textAlign='center'; g.font='700 26px "Baloo 2",sans-serif';
+    for(var i=0;i<floats.length;i++){
+      var f=floats[i];
+      g.globalAlpha=Math.max(0,f.a); g.fillStyle=f.col;
+      g.fillText(f.txt,CX,f.y);
+    }
+    g.globalAlpha=1;
+  }
+
+  var last=performance.now();
+  function loop(t){
+    var dt=Math.min(0.033,(t-last)/1000); last=t;
+    update(dt); draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
